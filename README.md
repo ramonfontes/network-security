@@ -58,6 +58,7 @@ Most of the examples here are fully reproducible, though you may find a few hard
 - [Exploitation and Post-Exploitation](chapter6.md#exploitation-and-post-exploitation)  
   - [Metasploit Framework](chapter6.md#metasploit-framework)
     - [SSHole](chapter6.md#sshole)
+    - [PHP2Shell](chapter6.md#php2shell)
     - [Backdoors](chapter6.md#backdoors)  
     - [Extracting Database Information](chapter6.md#extracting-database-information)  
     - [Gaining Shell Access](chapter6.md#gaining-shell-access)  
