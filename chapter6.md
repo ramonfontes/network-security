@@ -45,7 +45,7 @@ def topology():
 
     info("*** Creating nodes\n")
     s1 = net.addSwitch('s1', failMode="standalone")
-    alice1 = net.addDocker('alice', dimage="ivysonnn/sshhole", cpu_shares=20,
+    alice1 = net.addDocker('alice', dimage="ramonfontes/sshhole", cpu_shares=20,
                            volumes=['/tmp/.X11-unix:/tmp/.X11-unix:rw'],
                            environment={'DISPLAY':":{}".format(DISPLAY_ID)}, 
                            mac='00:00:00:00:00:01')
