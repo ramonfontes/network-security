@@ -269,7 +269,7 @@ Keep in mind that once Chuck authenticates, his working directory is /home/alice
 <a name="php2shell"></a>
 ## PHP2Shell
 
-* **Note:** This vulnerability was prepared during my class by my students, [Kauã do Vale](https://github.com/DevlTz) and Yasmin Giordano Santos.
+* **Note:** This vulnerability was prepared during my class by my students, [Kauã do Vale](https://github.com/DevlTz) and [Yasmin Giordano Santos](https://github.com/minkyzecapagods).
 
 PHP is one of the most widely used server-side scripting languages on the web, powering a large share of dynamic web applications in production. The vulnerability tracked as CVE-2026-109618, dubbed PHP2Shell, is officially described as an Out-of-Memory (OOM) corruption flaw in the Zend Engine, affecting PHP versions prior to 8.2.35 as well as end-of-life branches (7.x and 8.1).
 
