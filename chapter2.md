@@ -748,7 +748,7 @@ If your security policy requires blocking headless automation tools, you can app
 waf1# bash -c 'echo "SecRule REQUEST_HEADERS:User-Agent \"@rx (HeadlessChrome|PhantomJS|Selenium)\" \"id:100001,phase:1,deny,status:403,msg:\x27Headless Browser Blocked\x27\"" >> /etc/modsecurity.d/modsecurity.conf'
 ```
 
-# Recarrega o Nginx para aplicar
+#### Reload Nginx to apply
 ```
 waf1# nginx -s reload
 ```
@@ -763,9 +763,6 @@ h1# curl -i -A "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like 
 
 **Expected Result**: ModSecurity triggers custom rule 100001 during Phase 1 (Request Headers) and immediately blocks the connection with an HTTP/1.1 403 Forbidden response.
 
-### Opção 2: Aumentar o Nível de Paranoia (PARANOIA=2 ou 3)
-
-Níveis mais altos de paranoia ativam regras mais rígidas de validação de protocolo (família 920xxx), bloqueando automações que não enviam cabeçalhos completos de navegadores reais (como Accept-Language ou Accept-Encoding).
 
 ## References:
 - Gouda, Mohamed G., and Alex X. Liu. "A model of stateful firewalls and its properties." 2005 International Conference on Dependable Systems and Networks (DSN'05). IEEE, 2005.
