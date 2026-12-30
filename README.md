@@ -36,6 +36,7 @@ Most of the examples here are fully reproducible, though you may find a few hard
     - [Stateless Packet Filter](chapter2.md#stateless-packet-filter)  
     - [Stateful Packet Filter](chapter2.md#stateful-packet-filter)  
   - [Proxy](chapter2.md#proxy)  
+  - [Web Application Firewall (WAF)](chapter2.md#waf)  
 - [Discovery and Network Mapping](chapter3.md#discovery-and-network-mapping)  
   - [Network Scanning](chapter3.md#network-scanning)  
   - [Port Scanning](chapter3.md#port-scanning)  

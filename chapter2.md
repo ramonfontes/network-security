@@ -591,10 +591,186 @@ if __name__ == '__main__':
 
 After reproducing the script above, try configuring Squid to enable the HTTPs proxy. 
 
+<a name="waf"></a>
+## Web Application Firewall (WAF) 
+
+A Web Application Firewall (WAF) is a security solution that operates as a reverse proxy between clients (legitimate users or attackers) and a web application. It inspects HTTP/HTTPS traffic at the application layer (Layer 7) to detect and block common attacks, such as Cross-Site Scripting (XSS) and SQL Injection (SQLi).
+
+In this hands-on experiment, we simulate a network architecture protected by a WAF:
+
+• h1 (10.201.0.1/24): Host acting as the client/attacker sending HTTP requests.  
+• s1: Virtual switch responsible for interconnecting the network nodes.  
+• waf1 (10.201.0.100/24): Container running Nginx integrated with ModSecurity and the OWASP Core Rule Set (CRS). It acts as a reverse proxy on port 8080.  
+• web1 (10.201.0.200/24): Container hosting a vulnerable web application (DVWA - Damn Vulnerable Web Application) on port 80.  
+
+Save the script below as `waf.py`. It initializes the network topology, enforces network isolation, and launches the service terminals.
+
+```
+#!/usr/bin/python
+
+'''@author: Ramon Fontes
+   @email: ramon.fontes@imd.ufrn.br
+'''
+
+import os
+
+from containernet.net import Containernet
+from containernet.cli import CLI
+from mininet.log import info, setLogLevel
+from containernet.term import makeTerm
+
+
+def topology():
+    "Create a network."
+    DISPLAY_ID = 0
+    net = Containernet(ipBase='10.201.0.0/24')
+
+    os.system('sudo xhost +local:docker')
+    os.system('export DISPLAY=:{}'.format(DISPLAY_ID))
+
+    info("*** Creating nodes\n")
+    h1 = net.addHost('h1', ip='10.201.0.1/24')
+    s1 = net.addSwitch('s1', failMode='standalone')
+    
+    # WAF Container (Nginx + ModSecurity + OWASP CRS)
+    waf1 = net.addDocker('waf1', dimage='ramonfontes/owasp-modsecurity-crs:nginx', privileged=True,
+                    ip='10.201.0.100/24', volumes=['/tmp/.X11-unix:/tmp/.X11-unix:rw'],
+                    environment={
+                        'BACKEND': 'http://10.201.0.200:80',
+                        'MODSEC_RULE_ENGINE': 'DetectionOnly',  # Começa em modo detecção
+                        'PARANOIA': '1',
+                        'DISPLAY':":{}".format(DISPLAY_ID)
+                    }
+    )
+
+    # Target Web Server Container (e.g. DVWA for testing SQLi/XSS)
+    web1 = net.addDocker('web1', dimage='ramonfontes/dvwa', cpu_shares=20, privileged=True,
+                     ip='10.201.0.200/24', volumes=['/tmp/.X11-unix:/tmp/.X11-unix:rw'],
+                     environment={'DISPLAY':":{}".format(DISPLAY_ID)}        
+    )
+ 
+    info("*** Creating Links\n")
+    net.addLink(s1, waf1)
+    net.addLink(s1, web1)
+    net.addLink(s1, h1)
+
+    info("*** Starting network\n")
+    net.build()
+    s1.start([])
+
+    # Isolation: prevents h1 from accessing the web server directly without going through the WAF
+    web1.cmd('iptables -A INPUT -p tcp --dport 80 -s 10.201.0.100 -j ACCEPT')
+    web1.cmd('iptables -A INPUT -p tcp --dport 80 -j DROP')
+    makeTerm(webserver1, cmd="bash -c './main.sh'")
+    makeTerm(waf1, cmd="bash -c './docker-entrypoint.sh nginx -g \"daemon off;\"'")
+
+    info("*** Running CLI\n")
+    CLI(net)
+
+    info("*** Stopping network\n")
+    net.stop()
+
+
+if __name__ == '__main__':
+    setLogLevel('info')
+    topology()
+```
+
+After running the script above and waiting for the CLI prompt, follow the steps below.
+
+### Step 1 - Testing with the WAF in DetectionOnly Mode
+
+Initially, the WAF is configured only to monitor and log suspicious requests without blocking them. In the CLI, run requests from h1 simulating normal access and a Reflected XSS attack:
+
+```
+h1# curl -i "http://10.201.0.100:8080"
+h1# curl -i "http://10.201.0.100:8080/vulnerabilities/xss_r/?name=<script>alert('XSS')</script>"
+h1# curl -i -G "http://10.201.0.100:8080" --data-urlencode "id=1' OR '1'='1" --data-urlencode "Submit=Submit"
+```
+
+**Expected Result**: You will receive an HTTP/1.1 302 Found response with Location: login.php directly from the DVWA Apache/PHP environment. This confirms that the malicious payload bypassed enforcement and reached the backend application.
+
+
+### Step 2: Enabling Blocking in ModSecurity (SecRuleEngine On)
+
+In this official OWASP image, the ModSecurity configuration files are located outside of /etc/nginx, typically inside /etc/modsecurity.d/. Locate the SecRuleEngine directive on waf1, change its value to On, and reload Nginx:
+
+Locate the `modsecurity.conf` file on `waf1` and change its setting to `On`:
+
+```
+waf1# grep -rn "SecRuleEngine" /etc/
+waf1# find /etc -name "*modsec*.conf" -exec sed -i 's/SecRuleEngine DetectionOnly/SecRuleEngine On/g' {} +
+```
+
+Then, reload Nginx to apply
+
+```
+waf1# nginx -s reload
+```
+
+### Step 3: Validating Protection (XSS and SQL Injection)
+
+With blocking mode enabled, re-run the XSS payload and test a SQL Injection (SQLi) payload from `h1`:
+
+```
+h1# curl -i "http://10.201.0.100:8080/vulnerabilities/xss_r/?name=<script>alert('XSS')</script>"
+h1# curl -i -G "http://10.201.0.100:8080" --data-urlencode "id=1' OR '1'='1" --data-urlencode "Submit=Submit"
+h1# curl -i "http://10.201.0.100:8080"
+```
+
+**Expected Result**: ModSecurity intercepts the malicious requests before they reach the DVWA server. Instead of being redirected to login.php, Nginx itself will immediately respond with an HTTP/1.1 403 Forbidden status.
+
+## Testing Bot and Headless Browser Mitigation
+
+By default, at Paranoia Level 1, the OWASP Core Rule Set (CRS) blocks known security scanners (Rule 913100), while allowing Headless Browsers (such as HeadlessChrome, Puppeteer, or Playwright) to pass through to avoid false positives on legitimate automated testing.
+
+
+
+### Baseline Behavior (Default CRS Rules)
+
+Run the following requests from h1 to observe how the WAF distinguishes between a security scanner and a standard headless browser:
+
+#### Security scanner signature (Blocked by Rule 913100 -> 403 Forbidden)
+```
+h1# curl -i -A "Mozilla/5.0 (compatible; Nmap Scripting Engine)" "http://10.201.0.100:8080"
+```
+
+#### Standard HeadlessChrome User-Agent (Allowed at Paranoia 1 -> 302 Found)
+```
+h1# curl -i -A "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) HeadlessChrome/120.0.0.0 Safari/537.36" "http://10.201.0.100:8080"
+```
+
+### Enforcing Headless Browser Blocking (Custom ModSecurity Rule)
+
+If your security policy requires blocking headless automation tools, you can append a custom SecRule on waf1 to inspect the User-Agent header and deny requests matching HeadlessChrome, PhantomJS, or Selenium:
+
+```
+waf1# bash -c 'echo "SecRule REQUEST_HEADERS:User-Agent \"@rx (HeadlessChrome|PhantomJS|Selenium)\" \"id:100001,phase:1,deny,status:403,msg:\x27Headless Browser Blocked\x27\"" >> /etc/modsecurity.d/modsecurity.conf'
+```
+
+# Recarrega o Nginx para aplicar
+```
+waf1# nginx -s reload
+```
+
+### Validating the Custom Rule
+
+Re-run the HeadlessChrome request from `h1`:
+
+```
+h1# curl -i -A "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) HeadlessChrome/120.0.0.0 Safari/537.36" "http://10.201.0.100:8080"
+```
+
+**Expected Result**: ModSecurity triggers custom rule 100001 during Phase 1 (Request Headers) and immediately blocks the connection with an HTTP/1.1 403 Forbidden response.
+
+### Opção 2: Aumentar o Nível de Paranoia (PARANOIA=2 ou 3)
+
+Níveis mais altos de paranoia ativam regras mais rígidas de validação de protocolo (família 920xxx), bloqueando automações que não enviam cabeçalhos completos de navegadores reais (como Accept-Language ou Accept-Encoding).
 
 ## References:
 - Gouda, Mohamed G., and Alex X. Liu. "A model of stateful firewalls and its properties." 2005 International Conference on Dependable Systems and Networks (DSN'05). IEEE, 2005.
 - Gouda, Mohamed G., and Alex X. Liu. "Structured firewall design." Computer networks 51.4 (2007): 1106-1120.
 - Luotonen, Ari. Web proxy servers. Prentice-Hall, Inc., 1998.
+- ModSecurity (WAF Engine): Consult the [ModSecurity Reference Manual](https://modsecurity.org/docs/) for details on configuration directives such as SecRuleEngine, HTTP inspection phases, and audit log formatting.
 
 

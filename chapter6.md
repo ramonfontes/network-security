@@ -1110,7 +1110,7 @@ def topology():
 
     info("*** Creating nodes\n")
     s1 = net.addSwitch('s1', failMode="standalone")
-    webserver1 = net.addDocker('webserver', dimage="ramonfontes/xss_attack", cpu_shares=20,
+    webserver1 = net.addDocker('webserver', dimage="ramonfontes/dvwa", cpu_shares=20,
                                volumes=['/tmp/.X11-unix:/tmp/.X11-unix:rw'],
                                environment={'DISPLAY':":{}".format(DISPLAY_ID)}, mac='00:00:00:00:00:01')
     chuck1 = net.addDocker('chuck', dimage="ramonfontes/seguranca", cpu_shares=20,
@@ -1199,7 +1199,7 @@ def topology():
 
     info("*** Creating nodes\n")
     s1 = net.addSwitch('s1', failMode="standalone")
-    webserver1 = net.addDocker('webserver', dimage="ramonfontes/xss_attack", cpu_shares=20,
+    webserver1 = net.addDocker('webserver', dimage="ramonfontes/dvwa", cpu_shares=20,
                                volumes=['/tmp/.X11-unix:/tmp/.X11-unix:rw'],
                                environment={'DISPLAY':":{}".format(DISPLAY_ID)}, mac='00:00:00:00:00:01')
     chuck1 = net.addDocker('chuck', dimage="ramonfontes/seguranca", cpu_shares=20,
