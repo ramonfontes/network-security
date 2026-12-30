@@ -637,8 +637,8 @@ def topology():
                     ip='10.201.0.100/24', volumes=['/tmp/.X11-unix:/tmp/.X11-unix:rw'],
                     environment={
                         'BACKEND': 'http://10.201.0.200:80',
-                        'MODSEC_RULE_ENGINE': 'DetectionOnly',  # Começa em modo detecção
-                        'PARANOIA': '1',
+                        'MODSEC_RULE_ENGINE': 'DetectionOnly', # Starts in detection mode
+                        'BLOCKING_PARANOIA': '1',
                         'DISPLAY':":{}".format(DISPLAY_ID)
                     }
     )
@@ -661,7 +661,7 @@ def topology():
     # Isolation: prevents h1 from accessing the web server directly without going through the WAF
     web1.cmd('iptables -A INPUT -p tcp --dport 80 -s 10.201.0.100 -j ACCEPT')
     web1.cmd('iptables -A INPUT -p tcp --dport 80 -j DROP')
-    makeTerm(webserver1, cmd="bash -c './main.sh'")
+    makeTerm(web1, cmd="bash -c './main.sh'")
     makeTerm(waf1, cmd="bash -c './docker-entrypoint.sh nginx -g \"daemon off;\"'")
 
     info("*** Running CLI\n")
@@ -720,27 +720,25 @@ h1# curl -i "http://10.201.0.100:8080"
 
 **Expected Result**: ModSecurity intercepts the malicious requests before they reach the DVWA server. Instead of being redirected to login.php, Nginx itself will immediately respond with an HTTP/1.1 403 Forbidden status.
 
-## Testing Bot and Headless Browser Mitigation
+#### Testing Bot and Headless Browser Mitigation
 
 By default, at Paranoia Level 1, the OWASP Core Rule Set (CRS) blocks known security scanners (Rule 913100), while allowing Headless Browsers (such as HeadlessChrome, Puppeteer, or Playwright) to pass through to avoid false positives on legitimate automated testing.
 
-
-
-### Baseline Behavior (Default CRS Rules)
+##### Baseline Behavior (Default CRS Rules)
 
 Run the following requests from h1 to observe how the WAF distinguishes between a security scanner and a standard headless browser:
 
-#### Security scanner signature (Blocked by Rule 913100 -> 403 Forbidden)
+##### Security scanner signature (Blocked by Rule 913100 -> 403 Forbidden)
 ```
 h1# curl -i -A "Mozilla/5.0 (compatible; Nmap Scripting Engine)" "http://10.201.0.100:8080"
 ```
 
-#### Standard HeadlessChrome User-Agent (Allowed at Paranoia 1 -> 302 Found)
+##### Standard HeadlessChrome User-Agent (Allowed at Paranoia 1 -> 302 Found)
 ```
 h1# curl -i -A "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) HeadlessChrome/120.0.0.0 Safari/537.36" "http://10.201.0.100:8080"
 ```
 
-### Enforcing Headless Browser Blocking (Custom ModSecurity Rule)
+#### Enforcing Headless Browser Blocking (Custom ModSecurity Rule)
 
 If your security policy requires blocking headless automation tools, you can append a custom SecRule on waf1 to inspect the User-Agent header and deny requests matching HeadlessChrome, PhantomJS, or Selenium:
 
@@ -748,12 +746,12 @@ If your security policy requires blocking headless automation tools, you can app
 waf1# bash -c 'echo "SecRule REQUEST_HEADERS:User-Agent \"@rx (HeadlessChrome|PhantomJS|Selenium)\" \"id:100001,phase:1,deny,status:403,msg:\x27Headless Browser Blocked\x27\"" >> /etc/modsecurity.d/modsecurity.conf'
 ```
 
-#### Reload Nginx to apply
+##### Reload Nginx to apply
 ```
 waf1# nginx -s reload
 ```
 
-### Validating the Custom Rule
+#### Validating the Custom Rule
 
 Re-run the HeadlessChrome request from `h1`:
 
@@ -762,6 +760,104 @@ h1# curl -i -A "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like 
 ```
 
 **Expected Result**: ModSecurity triggers custom rule 100001 during Phase 1 (Request Headers) and immediately blocks the connection with an HTTP/1.1 403 Forbidden response.
+
+
+### Rate Limiting and Brute-Force Mitigation
+
+In addition to inspecting payloads for malicious signatures, a WAF protects web applications against automated brute-force attacks and HTTP floods by restricting the request rate from a single client IP address.
+
+In this exercise, you will configure request rate limiting on `waf1` to protect the DVWA login endpoint (`/login.php`) against high-frequency automated requests.
+
+#### Step 1: Baseline Behavior (Without Rate Limiting)
+
+From `h1`, send 10 rapid HTTP requests to the login page through the WAF:
+
+```
+h1# for i in $(seq 1 10); do curl -s -o /dev/null -w "Request $i: HTTP %{http_code}\n" "http://10.201.0.100:8080/login.php"; done
+```
+
+**Expected Result**: All 10 requests succeed and return `HTTP 200`, demonstrating that an attacker can freely automate credential-stuffing or brute-force attempts against the application.
+
+#### Step 2: Configuring Request Rate Limiting on the WAF
+
+On `waf1`, define a shared memory zone (`req_limit`) that tracks client IP addresses and restricts them to 2 requests per second (`rate=2r/s`). Then, apply this limit to the reverse proxy location with a small burst allowance (`burst=3`) and configure Nginx to return status code `429` (`Too Many Requests`) when the threshold is exceeded:
+
+```
+waf1# echo 'limit_req_zone \$binary_remote_addr zone=req_limit:10m rate=2r/s;' > /etc/nginx/conf.d/00-ratelimit.conf
+waf1# sed -i '/location \/ {/a \        limit_req zone=req_limit burst=3 nodelay;\n        limit_req_status 429;' /etc/nginx/conf.d/default.conf
+```
+
+Validate the Nginx syntax and reload the service:
+
+```
+waf1# nginx -t && nginx -s reload
+```
+
+#### Step 3: Validating Rate-Limit Enforcement
+
+Re-run the 10-request burst from `h1`:
+
+```
+h1 for i in $(seq 1 10); do curl -s -o /dev/null -w "Request $i: HTTP %{http_code}\n" "http://10.201.0.100:8080/login.php"; done
+```
+
+**Expected Result**: The initial requests (within the allowed rate and burst window) return `HTTP 200`, while the subsequent rapid requests are immediately throttled at the WAF layer with `HTTP 429` (`Too Many Requests`), preventing them from reaching the DVWA backend.
+
+### Paranoia Levels and Evasion Mitigation
+
+The OWASP Core Rule Set (CRS) organizes its rules into **Paranoia Levels** (from `1` to `4`). At the default **Paranoia Level 1**, the WAF prioritizes minimizing false positives, which allows subtle evasion techniques—such as HTTP Parameter Pollution (repeating parameter names) or heavily obfuscated character sequences without explicit SQL keywords—to pass through. Increasing the paranoia level activates stricter anomaly detection rules at the cost of a higher probability of false positives.
+
+#### Step 1: Testing Evasion Techniques at Paranoia Level 1
+
+With the WAF running at its default `paranoia_level=1` and `SecRuleEngine On`, send an HTTP Parameter Pollution request (repeating the `id` parameter) and an obfuscated special-character payload from `h1`:
+
+```
+h1# curl -i -G "http://10.201.0.100:8080" -d "id=1" -d "id=2" -d "id=3"
+h1# curl -i -G "http://10.201.0.100:8080" --data-urlencode "user=admin'\"--;"
+```
+
+**Expected Result**: Both requests bypass the baseline rules and receive an `HTTP/1.1 302 Found` response from the backend server.
+
+#### Step 2: Increasing the Paranoia Level to 3
+
+On `waf1`, update `paranoia_level` to `3` in `crs-setup.conf` and reload Nginx to load the extended rule set:
+
+```bash
+waf1# find /opt /etc -name "crs-setup.conf" -exec sed -i 's/paranoia_level=1/paranoia_level=3/g' {} + 2>/dev/null
+waf1# nginx -s reload
+```
+
+#### Step 3: Validating Enforcement Against Evasion Payloads
+
+Re-run the same requests from `h1`:
+
+```bash
+h1# curl -i -G "http://10.201.0.100:8080" -d "id=1" -d "id=2" -d "id=3"
+h1# curl -i -G "http://10.201.0.100:8080" --data-urlencode "user=admin'\"--;"
+```
+
+**Expected Result**: With Paranoia Level 3 active, ModSecurity triggers strict protocol and character anomaly rules (such as Rule `921180` for HTTP Parameter Pollution and `942430` for restricted SQL characters) and blocks both requests with `HTTP/1.1 403 Forbidden`.
+
+---
+
+### Validating Direct Origin Isolation (Preventing WAF Bypass)
+
+A common architectural vulnerability occurs when an attacker discovers the origin server's real IP address (`10.201.0.200`) and sends traffic directly to it, bypassing the WAF (`10.201.0.100`) completely.
+
+In `waf.py`, network-layer isolation is enforced on `web1` using `iptables` so that port `80` accepts connections exclusively from `waf1`:
+
+```bash
+iptables -A INPUT -p tcp --dport 80 -s 10.201.0.100 -j ACCEPT
+iptables -A INPUT -p tcp --dport 80 -j DROP
+```
+
+To verify that direct access to the origin server is blocked, attempt to reach `web1` directly from `h1` with a 3-second timeout:
+
+```bash
+h1# curl -i -m 3 "http://10.201.0.200"
+```
+
+**Expected Result**: The connection times out (`curl: (28) Connection timed out`), confirming that all external HTTP traffic is forced to traverse the WAF inspection layer.
 
 
 ## References:
